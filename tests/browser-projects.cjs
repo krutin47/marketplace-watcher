@@ -17,7 +17,8 @@ const { chromium } = require("playwright");
     violations.push(...found.map((v) => `${label} ${v}`));
   }
   try {
-    const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 }, bypassCSP: !!axe });
+    const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 }, bypassCSP: !!axe,
+      permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -79,18 +80,17 @@ const { chromium } = require("playwright");
     await page.getByText("Home Media Server · candidate").waitFor();
     await page.getByRole("tab", { name: "Chat" }).click();
     await page.getByLabel("Project context").selectOption({ label: "Home Media Server" });
-    await page.getByLabel("Message about this listing").fill("Does this fit my project?");
-    await page.getByRole("button", { name: "Send" }).click();
-    await page.getByText("Assistant reply complete.").waitFor({ timeout: 15000 });
-    const reply = await page.locator(".bubble.assistant").last().innerText();
-    assert.match(reply, /Project context: Home Media Server/);
-    assert.match(reply, /60% of the remaining budget/);
+    await page.getByRole("button", { name: "Copy for ChatGPT" }).click();
+    await page.getByText(/Copied the full brief/).waitFor();
+    const reply = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(reply, /MY PROJECT: Home Media Server/);
+    assert.match(reply, /remaining 1000\.00 CAD/);
     assert.match(reply, /2 × WD Red 4TB/);
     assert.match(reply, /max_drive_hours: 50000 hours/);
     assert.doesNotMatch(reply, /PRIVATE-SERIAL-1/);
     assert.deepEqual(errors, []);
     if (axe) assert.deepEqual(violations, [], "serious or critical accessibility violations");
-    console.log(`PASS Chromium projects: inventory privacy, project budget/requirements, allocation limit, memory, listing link, project-aware chat${axe ? ", axe scans" : ""}`);
+    console.log(`PASS Chromium projects: inventory privacy, project budget/requirements, allocation limit, memory, listing link, project-aware ChatGPT brief${axe ? ", axe scans" : ""}`);
   } finally {
     await browser.close();
   }

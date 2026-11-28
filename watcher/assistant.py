@@ -401,6 +401,28 @@ def _project_lines(project, listing):
     return lines
 
 
+def conversation_packet(db, conversation, question, before_seq=None, *, budget=CONTEXT_CHAR_BUDGET):
+    """Assemble the context for one conversation turn (also used for ChatGPT briefs)."""
+    row = db.execute("SELECT * FROM listings WHERE id=?", (conversation["listing_id"],)).fetchone()
+    listing = dict(row)
+    listing.update(json.loads(listing.pop("data")))
+    observation = db.execute("""SELECT id,observed FROM observations WHERE listing_id=?
+                                ORDER BY observed DESC,id DESC LIMIT 1""", (row["id"],)).fetchone()
+    evidence = [dict(e) for e in db.execute("SELECT * FROM evidence WHERE listing_id=? ORDER BY id", (row["id"],))]
+    superseded = {e["supersedes_id"] for e in evidence if e["supersedes_id"]}
+    evidence = [e for e in evidence if e["id"] not in superseded]
+    project = None
+    if conversation["project_id"] is not None:
+        project_row = db.execute("SELECT * FROM projects WHERE id=?", (conversation["project_id"],)).fetchone()
+        project = project_context(db, project_row)
+    facts = purchasing.approved_facts(db, conversation["project_id"], row["id"])
+    history = [dict(m) for m in db.execute("""SELECT role,content,status FROM chat_messages
+        WHERE conversation_id=? AND seq<? AND status IN ('complete','partial') ORDER BY seq""",
+        (conversation["id"], before_seq or 2**62))]
+    return build_context(listing, dict(observation) if observation else None, evidence, history, question,
+                         json.loads(conversation["excluded"]), project=project, facts=facts, budget=budget)
+
+
 def encode(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
 
@@ -441,27 +463,8 @@ class AssistantRunner:
 
     def context_for(self, db, run):
         conversation = db.execute("SELECT * FROM conversations WHERE id=?", (run["conversation_id"],)).fetchone()
-        row = db.execute("SELECT * FROM listings WHERE id=?", (conversation["listing_id"],)).fetchone()
-        listing = dict(row)
-        listing.update(json.loads(listing.pop("data")))
-        observation = db.execute("""SELECT id,observed FROM observations WHERE listing_id=?
-                                    ORDER BY observed DESC,id DESC LIMIT 1""", (row["id"],)).fetchone()
-        evidence = [dict(e) for e in db.execute("SELECT * FROM evidence WHERE listing_id=? ORDER BY id", (row["id"],))]
-        superseded = {e["supersedes_id"] for e in evidence if e["supersedes_id"]}
-        evidence = [e for e in evidence if e["id"] not in superseded]
-        project = None
-        if conversation["project_id"] is not None:
-            project_row = db.execute("SELECT * FROM projects WHERE id=?", (conversation["project_id"],)).fetchone()
-            project = project_context(db, project_row)
-        facts = purchasing.approved_facts(db, conversation["project_id"], row["id"])
         user_message = db.execute("SELECT * FROM chat_messages WHERE id=?", (run["user_message_id"],)).fetchone()
-        history = [dict(m) for m in db.execute("""SELECT role,content,status FROM chat_messages
-            WHERE conversation_id=? AND seq<? AND status IN ('complete','partial') ORDER BY seq""",
-            (run["conversation_id"], user_message["seq"]))]
-        packet = build_context(listing, dict(observation) if observation else None, evidence, history,
-                               user_message["content"], json.loads(conversation["excluded"]),
-                               project=project, facts=facts)
-        return packet, user_message
+        return conversation_packet(db, conversation, user_message["content"], user_message["seq"]), user_message
 
     # ----- lifecycle -----
     def recover(self):

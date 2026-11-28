@@ -219,7 +219,7 @@ async function detail(id) {
     node("h2", {}, "Seller message"),
     node("p", {}, item.source === "fixture" ? "You can try the draft tools on this simulated listing."
       : "Copy the draft, open the listing, and send it yourself on the marketplace."),
-    draftForm, await evidencePanel(item, renderId), await listingProjects(item));
+    draftForm, await evidencePanel(item, renderId), await listingProjects(item), await researchNotes({listing_id:item.id}));
   if (renderId !== generation) return;
   const chat = await chatPanel(item, renderId);
   if (renderId !== generation) return;
@@ -310,6 +310,44 @@ async function chatPanel(item) {
   const picker = node("select", {"aria-label":"Conversation"});
   const contextBox = node("div", {});
   const header = node("div", {className:"actions"});
+  const expiry = node("small", {});
+  async function ensureConversation() {
+    if (current) return current;
+    current = await api("/api/conversations", "POST", {listing_id:item.id, project_id:projectPicker.value ? Number(projectPicker.value) : null});
+    renderPicker(await api(`/api/conversations?listing_id=${item.id}`));
+    renderHeader(); renderContext();
+    log.replaceChildren();
+    return current;
+  }
+  const preview = node("pre", {className:"brief"});
+  const previewBox = node("details", {hidden:true}, node("summary", {}, "Preview what was copied"), preview);
+  async function copyBrief(mode) {
+    await action(async () => {
+      await ensureConversation();
+      const result = await api(`/api/conversations/${current.id}/brief`, "POST", {mode});
+      preview.textContent = result.text; previewBox.hidden = false;
+      try { await navigator.clipboard.writeText(result.text); }
+      catch { previewBox.open = true; throw new Error("Copy was blocked by the browser. Select the preview text and copy it manually."); }
+      current = await api(`/api/conversations/${current.id}`);
+      renderHeader();
+      status.textContent = result.mode === "update" && result.changes === 0 ? "Nothing changed since your last copy."
+        : `Copied ${result.mode === "update" ? "the changes" : "the full brief"}. Paste it into ChatGPT, attach photos if you have them, and add your question.`;
+      updateButton.hidden = false;
+    });
+  }
+  const updateButton = button("Copy changes only", () => copyBrief("update"));
+  const pasteForm = form([
+    input("question", "Your question (optional, for your records)", "", {maxlength:"4000"}),
+    input("reply", "ChatGPT's reply", "", {multiline:true, required:true, maxlength:"30000"})
+  ], "Save reply", async (data) => {
+    await ensureConversation();
+    await api(`/api/conversations/${current.id}/pasted`, "POST", {request_key:requestKey(), listing_id:item.id,
+      question:optionalText(data, "question"), reply:data.get("reply")});
+    pasteForm.reset();
+    current = await api(`/api/conversations/${current.id}`);
+    renderHeader(); await loadMessages();
+    status.textContent = "ChatGPT reply saved (unverified).";
+  });
 
   function follow(apply) {
     const stick = nearBottom();
@@ -319,15 +357,54 @@ async function chatPanel(item) {
   function bubble(message) {
     const text = node("p", {className:"prewrap"}, message.content);
     const labels = {partial:"Partial reply · interrupted", cancelled:"Stopped by you", failed:"Failed"};
+    const pastedReply = message.origin === "chatgpt_pasted";
+    const author = message.role === "user" ? "You" : pastedReply ? "ChatGPT (pasted)" : "Built-in assistant";
     return node("article", {className:`bubble ${message.role}`, "data-seq":message.seq},
-      node("small", {}, message.role === "user" ? "You" : "Assistant", " · ", timestamp(message.created)),
+      node("small", {}, author, " · ", timestamp(message.created)),
+      pastedReply ? chip("Unverified", true) : null,
       labels[message.status] ? chip(labels[message.status], true) : null, text,
       message.role === "assistant" ? node("div", {className:"actions"},
         button("Copy", () => action(async () => { await navigator.clipboard.writeText(message.content); feedback.textContent = "Reply copied."; })),
+        button("Save as research note", () => saveResearch(message)),
+        button("Save as listing note", () => saveListingNote(message)),
+        button("Save as fact", () => saveFact(message)),
         message.status !== "complete" && message.run_id ? button("Retry", () => retry(message.run_id)) : null) : null);
   }
+  const selectedOr = (message) => {
+    const picked = String(getSelection?.() ?? "").trim();
+    return picked && message.content.includes(picked) ? picked : message.content;
+  };
+  const sourceLabel = (message) => message.origin === "chatgpt_pasted" ? "ChatGPT reply (unverified)" : "Built-in assistant reply";
+  function saveResearch(message) {
+    const content = selectedOr(message);
+    const title = prompt("Title for this research note (kept until you delete it)", content.split("\n")[0].slice(0, 80));
+    if (!title?.trim()) return;
+    void action(async () => {
+      await api("/api/research-notes", "POST", {title:title.trim().slice(0, 160), content, source:sourceLabel(message),
+        listing_id:item.id, project_id:current?.project_id ?? null});
+      feedback.textContent = "Saved as a research note. It is kept after this conversation expires.";
+    });
+  }
+  function saveListingNote(message) {
+    void action(async () => {
+      await api(`/api/listings/${item.id}/evidence`, "POST", {kind:"user_note", origin:sourceLabel(message), content:selectedOr(message).slice(0, 4000)});
+      document.dispatchEvent(new CustomEvent("evidence-changed", {detail:item.id}));
+      feedback.textContent = "Saved as a note on this listing (labelled unverified).";
+    });
+  }
+  function saveFact(message) {
+    const key = prompt("Fact name (for example: max_drive_hours)");
+    if (!key?.trim()) return;
+    const value = prompt("Value you confirm is true", selectedOr(message).slice(0, 500));
+    if (!value?.trim()) return;
+    void action(async () => {
+      await api("/api/memory", "POST", {scope:current?.project_id ? "project" : "listing", project_id:current?.project_id ?? null,
+        listing_id:current?.project_id ? null : item.id, key:key.trim(), value:value.trim().slice(0, 500), source:`${sourceLabel(message)}, approved by you`});
+      feedback.textContent = "Fact saved and approved.";
+    });
+  }
   async function loadMessages() {
-    if (!current) { log.replaceChildren(empty("Ask anything about this listing. Its stored details and your seller updates are attached automatically.")); return; }
+    if (!current) { log.replaceChildren(empty("No saved replies yet. Copy the brief into ChatGPT, then paste the answer here.")); return; }
     const data = await api(`/api/conversations/${current.id}/messages?limit=100`);
     follow(() => log.replaceChildren(...(data.items.length ? data.items.map(bubble) : [empty("No messages yet.")])));
     const last = current.last_run;
@@ -393,7 +470,14 @@ async function chatPanel(item) {
     await refreshConversation();
   }));
   function renderHeader() {
-    header.replaceChildren(
+    const keep = node("input", {type:"checkbox", disabled:!current});
+    keep.checked = !!current?.pinned;
+    keep.addEventListener("change", () => action(async () => {
+      current = await api(`/api/conversations/${current.id}`, "PATCH", {version:current.version, pinned:keep.checked});
+      renderHeader(); feedback.textContent = keep.checked ? "Conversation kept until you delete it." : "Conversation will expire after 30 days without activity.";
+    }));
+    expiry.textContent = !current ? "" : current.pinned ? "Kept until you delete it." : `Deleted automatically ${timestamp(current.expires_at)} unless used again or kept. Save anything important as a research note or fact.`;
+    header.replaceChildren(node("label", {}, keep, "Keep this conversation"),
       current ? button("Rename", () => action(async () => {
         const title = prompt("Conversation name", current.title);
         if (!title?.trim()) return;
@@ -419,7 +503,7 @@ async function chatPanel(item) {
       ...evidence.items.map((e) => [`evidence:${e.id}`, `${evidenceLabel(e.kind)} · ${e.content.slice(0, 60)}`, true]),
       ["project", "Selected project, its requirements, budget and allocated equipment", true],
       ["memory", "Your approved memory facts", true],
-      ["history", "Earlier messages in this conversation", true]].filter(([, , present]) => present);
+      ["history", "Earlier messages (built-in assistant only)", true]].filter(([, , present]) => present);
     contextBox.replaceChildren(
       node("p", {}, `Always attached: ${item.source === "fixture" ? "simulated " : ""}listing title, price, condition, location and timestamps from the latest stored revision.`),
       ...options.map(([ref, label]) => {
@@ -440,12 +524,7 @@ async function chatPanel(item) {
     if (!content || activeRun) return;
     send.disabled = true;
     void action(async () => {
-      if (!current) {
-        current = await api("/api/conversations", "POST", {listing_id:item.id, project_id:projectPicker.value ? Number(projectPicker.value) : null});
-        renderPicker(await api(`/api/conversations?listing_id=${item.id}`));
-        renderHeader(); renderContext();
-        log.replaceChildren();
-      }
+      await ensureConversation();
       const key = requestKey();
       const result = await api(`/api/conversations/${current.id}/messages`, "POST", {content, request_key:key, listing_id:item.id, project_id:current.project_id ?? null});
       memorySet(draftKey(), "");
@@ -467,13 +546,21 @@ async function chatPanel(item) {
   renderPicker(conversations); renderHeader(); renderContext();
   compose.value = memoryGet(draftKey());
   send.disabled = !usage.enabled;
-  pane.append(node("h2", {}, "Chat about this listing"),
-    usage.enabled ? node("p", {}, chip(usage.provider.label), usage.provider.cloud ? chip("Cloud: data leaves this computer", true) : chip("Runs locally"))
-      : node("p", {className:"error"}, "The assistant is disabled. Listing details, notes and seller drafts still work."),
+  updateButton.hidden = !current?.last_brief_at;
+  pane.append(node("h2", {}, "Ask ChatGPT about this listing"),
     node("div", {className:"actions"}, node("label", {}, "Conversation", picker), node("label", {}, "Project context", projectPicker), header),
-    node("details", {className:"context"}, node("summary", {}, "Context sent with each message"), contextBox),
-    log, status, composer,
-    node("small", {}, "The assistant cannot contact sellers, make offers or change records. Ctrl+Enter sends."));
+    expiry,
+    node("details", {className:"context"}, node("summary", {}, "What gets copied"), contextBox),
+    node("div", {className:"card handoff"},
+      node("h3", {}, "1. Copy and paste into ChatGPT"),
+      node("div", {className:"actions"}, button("Copy for ChatGPT", () => copyBrief("full"), "primary"), updateButton,
+        node("a", {className:"button", href:"https://chatgpt.com/", target:"_blank", rel:"noopener noreferrer"}, "Open ChatGPT")),
+      node("small", {}, "Add the listing photos in ChatGPT yourself if you have them. This app never contacts ChatGPT."),
+      previewBox),
+    node("div", {className:"card handoff"}, node("h3", {}, "2. Paste ChatGPT's answer back"), pasteForm),
+    log, status,
+    ...(usage.enabled ? [node("details", {}, node("summary", {}, `Built-in assistant · ${usage.provider.label}`), composer,
+      node("small", {}, "It cannot contact sellers, make offers or change records. Ctrl+Enter sends."))] : []));
   await loadMessages();
   return pane;
 }
@@ -600,6 +687,7 @@ async function projectDetail(id) {
           listing_id:data.get("listing_id") ? Number(data.get("listing_id")) : null});
         await reload("Purchase recorded. Add it to Inventory yourself if you want to track it as owned.");
       }))], ""),
+    await researchNotes({project_id:id}),
     p.budget_changes.length ? section("Budget history", p.budget_changes.map((c) => node("p", {}, `${timestamp(c.created)} · ${c.previous ?? "none"} → ${c.new ?? "none"} · ${c.reason}`)), "") : null);
   view.querySelector("h1").setAttribute("tabindex", "-1");
   view.querySelector("h1").focus();
@@ -665,7 +753,7 @@ async function memoryView() {
       }))));
   const patch = (f, body, message) => action(async () => { await api(`/api/memory/${f.id}`, "PATCH", {version:f.version, ...body}); await show("memory"); feedback.textContent = message; });
   const active = facts.filter((f) => ["suggested","approved"].includes(f.status));
-  return [heading("Memory", "Only facts you approve are used in chat. Deleting a conversation does not delete approved facts.",
+  return [heading("Memory and research", "Approved facts are included when you copy a listing for ChatGPT. Facts and research notes are kept when conversations expire.",
       button("Refresh", () => show("memory")), node("a", {className:"button", href:"/api/memory/export", download:"memory-export.json"}, "Export approved facts")),
     node("details", {}, node("summary", {}, "Add a fact"), form([
       select("scope", "Applies to", [["global","Everything"], ...projectList.map((p) => [`project:${p.id}`, `Project · ${p.name}`])], "global"),
@@ -677,7 +765,8 @@ async function memoryView() {
       await show("memory"); feedback.textContent = "Fact saved and approved.";
     })),
     section("Active facts", active.map(factRow), "No approved or suggested facts."),
-    node("details", {}, node("summary", {}, "Rejected and superseded history"), ...facts.filter((f) => !active.includes(f)).map(factRow))];
+    node("details", {}, node("summary", {}, "Rejected and superseded history"), ...facts.filter((f) => !active.includes(f)).map(factRow)),
+    await researchNotes()];
 }
 async function listingProjects(item) {
   const [linked, all] = await Promise.all([api(`/api/listings/${item.id}/projects`), api("/api/projects?status=active")]);
@@ -734,6 +823,11 @@ async function comparisonDetail(id, snapshotId = null) {
         node("button", {type:"button", className:"linkish", onclick:() => action(() => detail(l.listing_id))}, l.title || "Untitled listing"))))),
       node("tbody", {}, ...rows.map(([label, cell]) => node("tr", {}, node("th", {scope:"row"}, label), ...live.map((l) => node("td", {className:"prewrap"}, cell(l))))))));
   view.replaceChildren(heading(c.title, snap.project ? `For ${snap.project.name}` : "No project selected", button("Back to comparisons", () => show("comparisons")),
+      button("Copy for ChatGPT", () => action(async () => {
+        const {text} = await api(`/api/comparisons/${id}/brief`);
+        await navigator.clipboard.writeText(text);
+        feedback.textContent = "Comparison copied. Paste it into ChatGPT and add your question.";
+      })),
       button("Recompute now", () => action(async () => { await api(`/api/comparisons/${id}/refresh`, "POST"); await comparisonDetail(id); feedback.textContent = "New snapshot saved."; }), c.stale ? "primary" : "")),
     c.stale && !snapshotId ? node("div", {className:"card", role:"alert"}, node("strong", {}, "This snapshot is stale. "), c.stale_reasons.join(". ") + ".") : null,
     snapshotId ? node("p", {}, chip("Viewing an earlier snapshot", true)) : null,
@@ -760,6 +854,31 @@ function calculatorPanel() {
       if (optionalText(data, "rate")) Object.assign(body, {rate_per_kwh:optionalText(data, "rate"), currency:data.get("currency").trim().toUpperCase()});
       render(await api("/api/calculations/energy", "POST", body));
     }), out);
+}
+async function researchNotes(scope = {}) {
+  const query = new URLSearchParams(Object.entries(scope).filter(([, v]) => v != null));
+  const notes = await api(`/api/research-notes?${query}`);
+  const box = node("section", {}, node("h2", {}, "Research notes"),
+    node("p", {}, "Kept until you delete them, even after conversations expire."));
+  const refresh = async (message) => { box.replaceWith(await researchNotes(scope)); if (message) feedback.textContent = message; };
+  const editor = (note = {}) => form([
+    input("title", "Title", note.title ?? "", {required:true, maxlength:"160"}),
+    input("content", "Note", note.content ?? "", {multiline:true, required:true, maxlength:"30000"})
+  ], note.id ? "Save note" : "Add note", async (data) => {
+    if (note.id) await api(`/api/research-notes/${note.id}`, "PATCH", {version:note.version, title:data.get("title"), content:data.get("content")});
+    else await api("/api/research-notes", "POST", {title:data.get("title"), content:data.get("content"), ...scope});
+    await refresh("Research note saved.");
+  });
+  box.append(node("details", {}, node("summary", {}, "Add a research note"), editor()),
+    ...(notes.length ? notes.map((note) => node("article", {className:"card"}, node("h3", {}, note.title),
+      node("small", {}, `${note.source} · updated ${timestamp(note.updated)}`),
+      node("p", {className:"prewrap"}, note.content),
+      node("details", {}, node("summary", {}, "Edit note"), editor(note)),
+      button("Delete note", () => action(async () => {
+        if (!confirm(`Delete research note “${note.title}”?`)) return;
+        await api(`/api/research-notes/${note.id}`, "DELETE"); await refresh("Research note deleted.");
+      })))) : [empty("No research notes yet.")]));
+  return box;
 }
 async function activity() {
   const runs = await api("/api/runs");

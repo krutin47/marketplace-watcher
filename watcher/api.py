@@ -29,6 +29,7 @@ from .errors import ApiError
 from .purchasing import register as register_purchasing
 from .calculations import register as register_calculations
 from .comparisons import register as register_comparisons
+from .handoff import large_body, register as register_handoff
 from .core import Contract, ListingCandidate, ListingInput, Short, Source, Watchlist, seller_draft
 from .providers import ConsoleNotifier, SOURCES, TelegramNotifier
 from .store import Store, utc
@@ -86,6 +87,7 @@ class ConversationPatch(Contract):
     archived: bool | None = None
     excluded: list[Annotated[str, StringConstraints(pattern=EXCLUDABLE)]] | None = Field(default=None, max_length=50)
     project_id: int | None = Field(default=None, ge=1)
+    pinned: bool | None = None
 
 
 RequestKey = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,80}$")]
@@ -132,11 +134,12 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
     if bool(token) != bool(chat):
         raise RuntimeError("Set both Telegram credentials or leave both empty")
     notifier = notifier or (TelegramNotifier(token, chat) if token else ConsoleNotifier())
-    worker = Worker(store, notifier, clock=clock, spacing=max(0.1, float(os.getenv("SOURCE_SPACING_SECONDS", "2"))),
+    chat_days = max(1, int(os.getenv("CHAT_RETENTION_DAYS", "30")))
+    worker = Worker(store, notifier, clock=clock, chat_retention=chat_days, spacing=max(0.1, float(os.getenv("SOURCE_SPACING_SECONDS", "2"))),
                     timeout=max(0.1, float(os.getenv("WORKER_TIMEOUT_SECONDS", "12"))),
                     retention=max(1, int(os.getenv("RETENTION_DAYS", "90"))))
     if assistant is _DEFAULT:
-        choice = os.getenv("ASSISTANT_PROVIDER", "fixture")
+        choice = os.getenv("ASSISTANT_PROVIDER", "none")
         if choice not in {"fixture", "none"}:
             raise RuntimeError("ASSISTANT_PROVIDER must be 'fixture' or 'none'; no cloud provider is implemented")
         assistant = FixtureAssistantProvider(delay=0.05) if choice == "fixture" else None
@@ -174,8 +177,9 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
             body = bytearray()
             async for chunk in request.stream():
                 body.extend(chunk)
-                if len(body) > 32768:
-                    return problem(413, "Request exceeds 32 KiB")
+                limit = 131072 if large_body(request.url.path) else 32768
+                if len(body) > limit:
+                    return problem(413, f"Request exceeds {limit // 1024} KiB")
             request._body = bytes(body)
             if body and request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
                 return problem(400, "Use application/json")
@@ -441,6 +445,8 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
         last = db.execute("""SELECT id,status,error_code,user_message_id FROM assistant_runs WHERE conversation_id=?
                              ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
         data["last_run"] = dict(last) if last else None
+        data["pinned"] = bool(data["pinned"])
+        data["expires_at"] = None if data["pinned"] else data["updated"] + chat_days * 86400
         data["message_count"] = db.execute("SELECT COUNT(*) FROM chat_messages WHERE conversation_id=?",
                                            (row["id"],)).fetchone()[0]
         return data
@@ -487,7 +493,7 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
             row = conversation(db, identifier)
             if row["version"] != body.version:
                 raise ApiError(409, "version_conflict", "Conversation changed since it was loaded; reload and retry")
-            updates = {key: value for key, value in (("title", body.title), ("archived", body.archived),
+            updates = {key: value for key, value in (("title", body.title), ("archived", body.archived), ("pinned", body.pinned),
                        ("excluded", json.dumps(sorted(set(body.excluded))) if body.excluded is not None else None))
                        if value is not None}
             if "project_id" in body.model_fields_set:
@@ -650,6 +656,7 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
     register_purchasing(app, store, clock)
     register_calculations(app)
     register_comparisons(app, store, clock)
+    register_handoff(app, store, clock, runner, chat_days)
 
     @app.get("/health/live")
     async def live():

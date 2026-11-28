@@ -31,13 +31,21 @@ If a local TLS inspection proxy supplies a CA that the container image lacks, pr
 - Scheduled polls use simulated listings. To add real listings, use **Listings → Import listing manually** or the authenticated forwarding API.
 - Open a real listing's details, generate or edit the seller draft, and choose **Copy draft**. Use **Open listing** to paste and send it yourself on the marketplace. Optional Telegram alerts go to your configured Telegram chat.
 
-## Chat about a listing
+## Ask ChatGPT about a listing
 
-Open any listing. On a wide screen the details sit on the left and the chat on the right; on a phone, switch between **Details** and **Chat**. The listing's latest stored revision, its description and your seller updates are attached to each message automatically. Use **Seller updates and notes** to record a seller's reply (for example, drive power-on hours); it is stored as a claim with its origin and received time and never overwrites the original listing. **Context sent with each message** lets you leave out the description, individual notes or earlier turns.
+You talk to ChatGPT with your own subscription; the app prepares what to paste and keeps what matters. It never contacts ChatGPT.
 
-The bundled assistant is a **deterministic offline fixture, not an AI model**. It produces template replies grounded in stored data so the workflow, persistence, streaming and safety controls can be tested without credentials or cost. No cloud AI provider is implemented; adding one requires owner approval (see `docs/DECISIONS.md`). Set `ASSISTANT_PROVIDER=none` to disable chat entirely. The assistant cannot contact sellers, make offers or change any record.
+1. Open a listing and go to **Chat** (on a wide screen it sits beside the details).
+2. Optionally choose a **Project context**, then **Copy for ChatGPT**. The brief includes the stored listing, its description, your seller updates (labelled as claims), the project's requirements and budget, equipment you own (never serial numbers), your approved facts and exact capacity figures. **What gets copied** lets you leave items out.
+3. Paste it into ChatGPT, attach photos yourself if you have them, and ask your question.
+4. Paste ChatGPT's answer into **ChatGPT's reply** and save it. It is stored as unverified.
+5. Use **Save as research note**, **Save as listing note** or **Save as fact** to keep anything useful (select text first to save only part of it). After a new seller reply, **Copy changes only** gives a short update for the same ChatGPT thread.
 
-Replies stream over Server-Sent Events from `GET /api/assistant/runs/{id}/events` and are saved as they arrive, so reloading or reconnecting never loses completed turns. Interrupted replies are kept and labeled partial, and can be retried.
+Comparisons also have **Copy for ChatGPT**.
+
+**Retention.** Conversations and pasted replies are deleted after 30 days without activity (`CHAT_RETENTION_DAYS`) unless you tick **Keep this conversation**. Projects and requirements, watchlists, approved facts, research notes, purchases, inventory and listings with their seller updates are kept until you delete them.
+
+The optional built-in assistant (`ASSISTANT_PROVIDER=fixture`) is a deterministic offline test responder, not an AI model, and is off by default.
 
 ## Projects, inventory, memory and comparisons
 

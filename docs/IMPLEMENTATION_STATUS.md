@@ -48,7 +48,7 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 | CHAT-05 context drawer, remove sources | Done | `test_excluded_context_not_sent`, browser persistence of exclusion |
 | CHAT-06 explicit scope | Done | `scope_mismatch` for listing and project; switching project is an explicit action |
 | CHAT-07 evidence, limitations, next questions | Partial | Fixture replies cite refs, list unknowns and seller questions. Offer suggestions are not produced (no assessment model). |
-| CHAT-08 seller updates with origin/time | Partial | Text updates done (`test_seller_update_revises_answer`, original listing untouched). **Screenshots/files not started** (RES-08). |
+| CHAT-08 seller updates with origin/time | Partial | Text updates done (`test_seller_update_revises_answer`, original listing untouched). Screenshots go to ChatGPT directly; the app stores no files (RES-08 not started). |
 | CHAT-09 project-level general chat | Not started | Conversations are listing-scoped; comparisons are deterministic tables without chat. |
 | CHAT-10 works without AI | Done | `test_listing_features_work_without_assistant` (`ASSISTANT_PROVIDER=none`) |
 | AI-03 bounded context | Done | `test_context_budget_prefers_latest_evidence` |
@@ -57,6 +57,20 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 | T-09 injection | Done (server controls) | `test_prompt_injection_has_no_side_effects`: no table changes, delimiter cannot be closed, rules precede untrusted text, secret absent. A real model's behaviour is **untested**. |
 | T-10 provider failure | Done | quota failure with partial text; timeout |
 | T-11 reconnect/retry/cancel/restart/idempotency | Done | SSE `Last-Event-ID` resume, idempotent `request_key`, recovery |
+
+## Option A — ChatGPT hand-off (owner decision, ADR-17)
+
+| Item | Status | Evidence |
+|---|---|---|
+| Copy full brief (listing, seller claims, project, owned equipment, approved facts, calculated capacity) | Done | `test_full_brief_contains_context_and_protects_boundaries` |
+| Copy changes only since last copy | Done | `test_update_brief_lists_only_changes` |
+| Paste reply back, labelled unverified, idempotent, up to 30,000 characters | Done | `test_pasted_replies` |
+| Promote reply to research note / listing note / approved fact | Done | `browser-chat.cjs` |
+| Research notes, durable until deleted | Done | `test_research_notes_crud` |
+| Comparison brief | Done | `test_comparison_brief`, `browser-comparisons.cjs` |
+| 30-day conversation retention with Keep pin (ADR-18) | Done | `test_retention_keeps_pinned_and_durable_records` |
+| Built-in assistant off by default | Done | `test_built_in_assistant_off_by_default` |
+| Photos | Manual | Attached by the user in ChatGPT; the app does not store photos |
 
 ## Gate B2 — Projects, inventory, memory
 
@@ -82,7 +96,7 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 
 | Req | Status |
 |---|---|
-| AI-01 cloud adapter, server credentials, retry, circuit | **Blocked** — owner approval, provider choice and spend cap required (ADR-09) |
+| AI-01 cloud adapter, server credentials, retry, circuit | **Deferred** — owner chose ChatGPT hand-off (ADR-17) |
 | AI-02 usage and caps | Partial — tokens and zero cost recorded per run; `GET /api/assistant/usage`. No caps (nothing billable exists). |
 | AI-04 opt-in enrichment during polling | Not started (model never runs on polls) |
 | AI-05 structured output validation | Not started |
@@ -135,3 +149,5 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 | 2026-11-28 | `browser-smoke.cjs`, `browser-chat.cjs`, `browser-projects.cjs`, `browser-comparisons.cjs` (Chromium, 390 px; chat also 1280 px; axe-core 4.10.2 serious/critical scans) | All passed, zero axe violations |
 | 2026-11-28 | Upgrade of a database created by commit `090187c` (schema 1–4) to schema 1–7, then online backup | Data preserved; `foreign_key_check` empty; `integrity_check` ok; backup `quick_check` ok |
 | 2026-11-28 | `docker compose build` | **Not executed** — no Docker daemon in the environment |
+| 2026-11-28 | `python -m unittest discover -s tests` after the hand-off slice | **44 passed** |
+| 2026-11-28 | All four Chromium tests after the hand-off slice (default `ASSISTANT_PROVIDER=none`) | All passed, zero serious/critical axe violations |

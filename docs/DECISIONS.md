@@ -23,6 +23,8 @@ date, owner, rationale, alternatives, impact and rollback. Implementation status
 | ADR-14 | Purchasing records stored as typed columns plus a versioned JSON `attributes` column | Accepted | 2026-11-28 |
 | ADR-15 | Comparisons evaluate only derivable hard requirements; no weighted project score yet | Accepted | 2026-11-28 |
 | ADR-16 | GitHub Actions CI with read-only permissions; browser tests stay manual | Accepted | 2026-11-28 |
+| ADR-17 | Use the owner's ChatGPT subscription through copy/paste hand-off; no API provider | **Accepted, owner decision** | 2026-11-28 |
+| ADR-18 | Conversations expire after 30 idle days unless kept; durable records never expire automatically | **Accepted, owner decision** | 2026-11-28 |
 
 ## ADR-02 — Keep the Python stack (deviation from the handbook default)
 
@@ -112,13 +114,37 @@ GitHub Actions runs compile, unit/integration tests, JS syntax checks and `docke
 `permissions: contents: read`. Browser tests need a running server and Playwright, so they stay manual and are
 recorded in the status document. No deployment step exists.
 
+## ADR-17 — ChatGPT hand-off instead of an API provider
+
+- **Context.** The owner has a ChatGPT subscription, which cannot be used by a self-hosted app; the OpenAI API is billed
+  separately. For one user checking a few listings, ChatGPT already provides strong models, web search and photo
+  analysis.
+- **Decision (owner, 2026-11-28).** "Go with A." The app builds a copyable brief (full, or changes since the last copy),
+  stores pasted replies as `chatgpt_pasted` messages labelled unverified, and lets the user promote parts of a reply to a
+  research note, listing note or approved fact. The app never calls ChatGPT. The built-in assistant defaults to
+  `ASSISTANT_PROVIDER=none`; the fixture remains for tests.
+- **Trade-offs.** Manual copy/paste; photos are attached in ChatGPT by the user; no automatic assessment of new
+  listings; replies are not checked against stored evidence. Handbook B3 (cloud provider) is deferred, not removed:
+  the provider contract and durable run pipeline remain.
+- **Safety.** Briefs quote seller text in delimited blocks, exclude serial numbers and honour per-conversation
+  exclusions. Pasted text is rendered as plain text and never becomes evidence or memory without a user action.
+- **Rollback.** Set `ASSISTANT_PROVIDER` to a real provider once one exists; the hand-off keeps working alongside it.
+
+## ADR-18 — Retention
+
+Owner decision: 30 days. Unpinned conversations (with their messages, runs and snapshots) are deleted by the hourly
+maintenance pass after `CHAT_RETENTION_DAYS` without activity. A **Keep** pin exempts a conversation. Projects,
+requirements, watchlists, approved facts, research notes, purchases, inventory and listings with their evidence are
+never deleted automatically. Listing revision history keeps the existing 90-day policy, always retaining the current
+revision. Backup retention remains an open decision.
+
 ## Open decisions (owner input required)
 
 | Topic | Needed for |
 |---|---|
 | Authorized marketplace access (Facebook, Kijiji, eBay) | Live sources |
-| Cloud model/provider, spending cap, data-sharing terms | Gate B3 |
-| Retention defaults for chats, seller notes and photos | Privacy settings |
+| Cloud API provider (deferred by ADR-17) | Gate B3, only if automation is wanted |
+| Backup retention (proposed 7 daily / 4 weekly) | Operations |
 | Remote authentication method (reverse proxy vs built-in) | Gate D1 |
 | Dell OptiPlex hardware / Proxmox inspection | Gate D1 |
 | Research/search tool provider | RES-03 |

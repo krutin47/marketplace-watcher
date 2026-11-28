@@ -5,18 +5,20 @@ import time
 
 from .core import Watchlist
 from .providers import FixtureListingSource, ProviderFailure
+from .handoff import prune_conversations
 from .store import utc
 
 
 class Worker:
     def __init__(self, store, notifier, *, clock=time.time, timeout=10, spacing=2, retention=90,
-                 source_factory=FixtureListingSource, sleep=asyncio.sleep):
+                 source_factory=FixtureListingSource, sleep=asyncio.sleep, chat_retention=30):
         self.store = store
         self.notifier = notifier
         self.clock = clock
         self.timeout = timeout
         self.spacing = spacing
         self.retention = retention
+        self.chat_retention = chat_retention
         self.source_factory = source_factory
         self.sleep = sleep
         self.last_prune = None
@@ -41,6 +43,8 @@ class Worker:
         started = self.clock()
         if self.last_prune is None or started - self.last_prune >= 3600:
             self.store.prune(started, self.retention)
+            with self.store.connect() as db:
+                prune_conversations(db, started, self.chat_retention)
             self.last_prune = started
         with self.store.connect() as db:
             source = db.execute("SELECT * FROM source_state WHERE source='fixture'").fetchone()

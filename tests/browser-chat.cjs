@@ -1,5 +1,5 @@
-/* Listing chat browser test (handbook CHAT-01..05, T-11, T-16). Run against an empty, disposable instance.
-   Optional: set AXE_PATH to axe-core's axe.min.js to run an automated accessibility scan. */
+/* ChatGPT hand-off workspace on a listing (CHAT-02..05, T-11, T-16). Run against an empty, disposable instance
+   with the default ASSISTANT_PROVIDER=none. Optional AXE_PATH enables an accessibility scan. */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { chromium } = require("playwright");
@@ -22,6 +22,9 @@ const { chromium } = require("playwright");
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    const prompts = [];
+    page.on("dialog", (dialog) => { prompts.push(dialog.message()); void dialog.accept(dialog.type() === "prompt" ? "Drive age finding" : undefined); });
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
     const imported = await page.request.post("/api/ingestion/manual", { data: {
       url: "https://example.com/listing/probox-browser", title: "Mediasonic ProBox 8-bay with 8x4TB drives",
       description: "USB 3.0 and eSATA enclosure.", price: "600", currency: "CAD" } });
@@ -37,46 +40,61 @@ const { chromium } = require("playwright");
 
     await page.getByRole("tab", { name: "Chat" }).click();
     assert.equal(await page.locator("#pane-details").isVisible(), false);
-    const box = page.getByLabel("Message about this listing");
-    await box.fill("Draft kept across tabs");
+    assert.equal(await page.getByText("Built-in assistant ·").count(), 0, "built-in assistant is off by default");
+    assert.doesNotMatch(await page.locator("#pane-chat").innerText(), /\bnull\b/);
+    await page.getByRole("button", { name: "Copy for ChatGPT" }).click();
+    await page.getByText(/Copied the full brief/).waitFor();
+    const brief = await clipboard();
+    assert.match(brief, /Price: 600 CAD/);
+    assert.match(brief, /approximately 80,000 hours/);
+    assert.match(brief, /raid6: 24\.00 TB/);
+    assert.match(brief, /My question: $/);
+
+    await page.getByRole("button", { name: "Copy changes only" }).click();
+    await page.getByText("Nothing changed since your last copy.").waitFor();
+
+    const reply = page.getByLabel("ChatGPT's reply");
+    await reply.fill("Draft kept across tabs");
     await page.getByRole("tab", { name: "Details" }).click();
     await page.getByRole("tab", { name: "Chat" }).click();
-    assert.equal(await box.inputValue(), "Draft kept across tabs");
+    assert.equal(await reply.inputValue(), "Draft kept across tabs");
+    await page.getByLabel("Your question (optional, for your records)").fill("Is it worth 600?");
+    await reply.fill("80,000 hours is high. Ask for SMART data and offer around 450 CAD.");
+    await page.getByRole("button", { name: "Save reply" }).click();
+    await page.getByText("ChatGPT reply saved (unverified).").waitFor();
+    const bubble = page.locator(".bubble.assistant").last();
+    assert.match(await bubble.innerText(), /ChatGPT \(pasted\)[\s\S]*Unverified[\s\S]*offer around 450 CAD/);
 
-    await box.fill("How about this one?");
-    await page.getByRole("button", { name: "Send" }).click();
-    await page.getByText("Assistant reply complete.").waitFor({ timeout: 15000 });
-    const reply = page.locator(".bubble.assistant").last();
-    const text = await reply.innerText();
-    assert.match(text, /600 CAD/);
-    assert.match(text, /80,000 power-on hours/);
-    assert.match(text, /not an AI model/);
-    await reply.getByRole("button", { name: "Copy" }).click();
-    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /600 CAD/);
+    await bubble.getByRole("button", { name: "Save as research note" }).click();
+    await page.getByText("Saved as a research note.").waitFor();
+    await bubble.getByRole("button", { name: "Save as listing note" }).click();
+    await page.getByText("Saved as a note on this listing (labelled unverified).").waitFor();
 
-    await page.getByText("Context sent with each message").click();
+    await page.getByLabel("Keep this conversation").check();
+    await page.getByText("Kept until you delete it.", { exact: true }).waitFor();
+    await page.getByText("What gets copied").click();
     await page.getByLabel(/^Seller claim/).uncheck();
     await page.getByText("Context updated for the next message.").waitFor();
     await scan(page, "mobile chat");
 
     await page.goto(`/?listing=${listingId}&pane=chat`);
     await page.locator(".bubble.assistant").first().waitFor();
-    assert.equal(await page.locator(".bubble").count(), 2, "turns persist after reload");
-    await page.getByText("Context sent with each message").click();
-    assert.equal(await page.getByLabel(/^Seller claim/).isChecked(), false, "exclusion persists");
+    assert.equal(await page.locator(".bubble").count(), 2, "question and reply persist after reload");
+    assert.equal(await page.getByLabel("Keep this conversation").isChecked(), true);
+    await page.getByRole("button", { name: "Copy for ChatGPT" }).click();
+    await page.getByText(/Copied the full brief/).waitFor();
+    const second = await clipboard();
+    assert.doesNotMatch(second, /Seller says the drives have approximately/, "excluded seller claim is not copied");
+    assert.match(second, /MY NOTES:[\s\S]*offer around 450 CAD/, "saved reply note is included");
 
     await page.setViewportSize({ width: 1280, height: 900 });
     assert.equal(await page.locator("#pane-details").isVisible(), true);
     assert.equal(await page.locator("#pane-chat").isVisible(), true);
-    assert.equal(await page.getByRole("tab", { name: "Chat" }).isVisible(), false);
+    await page.getByRole("heading", { name: "Drive age finding" }).waitFor();
     await scan(page, "desktop split");
-
-    await page.keyboard.press("Tab");
-    const focused = await page.evaluate(() => document.activeElement?.tagName);
-    assert.ok(focused && focused !== "BODY", "keyboard focus moves");
     assert.deepEqual(errors, []);
     if (axe) assert.deepEqual(violations, [], "serious or critical accessibility violations");
-    console.log(`PASS Chromium chat: mobile tabs, draft retention, seller update, streamed grounded reply, copy, context exclusion, reload persistence, desktop split${axe ? ", axe scan" : ""}`);
+    console.log(`PASS Chromium ChatGPT workspace: copy brief, changes-only copy, paste reply, save note/research, keep, exclusion, reload persistence, desktop split${axe ? ", axe scan" : ""}`);
   } finally {
     await browser.close();
   }

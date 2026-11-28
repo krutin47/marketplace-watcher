@@ -16,7 +16,8 @@ const { chromium } = require("playwright");
     violations.push(...found.map((v) => `${label} ${v}`));
   }
   try {
-    const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 }, bypassCSP: !!axe });
+    const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 }, bypassCSP: !!axe,
+      permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -43,6 +44,12 @@ const { chromium } = require("playwright");
     assert.match(text, /60% of remaining/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, "table scrolls inside its region");
     await scan(page, "comparison");
+    await page.getByRole("button", { name: "Copy for ChatGPT" }).click();
+    await page.getByText("Comparison copied.").waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /OPTION \d: ProBox 8-bay/);
+    assert.match(copied, /OPTION \d: Five bay enclosure/);
+    assert.match(copied, /Drives: 8 × 4 TB as stated/);
 
     await post(`/api/listings/${b}/evidence`, { kind: "seller_claim", content: "Includes 5x2TB drives" });
     await page.getByRole("button", { name: "Back to comparisons" }).click();
@@ -69,7 +76,7 @@ const { chromium } = require("playwright");
     await scan(page, "calculator");
     assert.deepEqual(errors, []);
     if (axe) assert.deepEqual(violations, [], "serious or critical accessibility violations");
-    console.log(`PASS Chromium comparisons: project comparison, bundle capacity, stale snapshot and recompute, history, calculators${axe ? ", axe scans" : ""}`);
+    console.log(`PASS Chromium comparisons: project comparison, copy for ChatGPT, bundle capacity, stale snapshot and recompute, history, calculators${axe ? ", axe scans" : ""}`);
   } finally {
     await browser.close();
   }
