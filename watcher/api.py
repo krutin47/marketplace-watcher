@@ -140,9 +140,14 @@ def create_app(store=None, *, background=True, alert_secret=None, notifier=None,
                     retention=max(1, int(os.getenv("RETENTION_DAYS", "90"))))
     if assistant is _DEFAULT:
         choice = os.getenv("ASSISTANT_PROVIDER", "none")
-        if choice not in {"fixture", "none"}:
-            raise RuntimeError("ASSISTANT_PROVIDER must be 'fixture' or 'none'; no cloud provider is implemented")
-        assistant = FixtureAssistantProvider(delay=0.05) if choice == "fixture" else None
+        if choice not in {"fixture", "none", "ollama"}:
+            raise RuntimeError("ASSISTANT_PROVIDER must be 'none', 'fixture' or 'ollama'; no cloud provider is implemented")
+        if choice == "ollama":
+            from .local_provider import OllamaProvider
+            assistant = OllamaProvider(os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"), os.getenv("OLLAMA_MODEL", ""),
+                                       context_tokens=int(os.getenv("OLLAMA_CONTEXT_TOKENS", "8192")))
+        else:
+            assistant = FixtureAssistantProvider(delay=0.05) if choice == "fixture" else None
     runner = AssistantRunner(store, assistant, clock=clock,
                              timeout=max(1.0, float(os.getenv("ASSISTANT_TIMEOUT_SECONDS", "60"))))
 

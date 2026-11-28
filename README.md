@@ -45,7 +45,7 @@ Comparisons also have **Copy for ChatGPT**.
 
 **Retention.** Conversations and pasted replies are deleted after 30 days without activity (`CHAT_RETENTION_DAYS`) unless you tick **Keep this conversation**. Projects and requirements, watchlists, approved facts, research notes, purchases, inventory and listings with their seller updates are kept until you delete them.
 
-The optional built-in assistant (`ASSISTANT_PROVIDER=fixture`) is a deterministic offline test responder, not an AI model, and is off by default.
+The built-in assistant is off by default. `ASSISTANT_PROVIDER=ollama` connects a free local model through Ollama (not yet verified against a real install); `ASSISTANT_PROVIDER=fixture` is a deterministic offline test responder, not an AI model. See `docs/AUTONOMY.md` for local models and the planned automatic screening workflow.
 
 ## Projects, inventory, memory and comparisons
 

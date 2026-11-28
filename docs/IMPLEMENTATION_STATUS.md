@@ -124,7 +124,7 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 | NEG-01..06 offers, counteroffers, sent-text confirmation | Not started (drafts remain baseline templates; purchases are explicit) |
 | Intelligent notifications | Not started |
 | D1 deployment, auth, measured resources | Not started by instruction; no host changes |
-| D2 local model, extra sources | Not started |
+| D2 local model, extra sources | Partial — Ollama adapter with private-network guard, tested against a simulated server (`test_local_provider.py`); no real-model run or benchmark. Autonomous screening designed in `docs/AUTONOMY.md`, not built. |
 
 ## Known issues and limitations
 
@@ -151,3 +151,4 @@ Status values: **Done** (implemented, tested, results below) · **Partial** (gap
 | 2026-11-28 | `docker compose build` | **Not executed** — no Docker daemon in the environment |
 | 2026-11-28 | `python -m unittest discover -s tests` after the hand-off slice | **44 passed** |
 | 2026-11-28 | All four Chromium tests after the hand-off slice (default `ASSISTANT_PROVIDER=none`) | All passed, zero serious/critical axe violations |
+| 2026-11-28 | `python -m unittest discover -s tests` after the Ollama adapter | **47 passed** |

@@ -25,6 +25,7 @@ date, owner, rationale, alternatives, impact and rollback. Implementation status
 | ADR-16 | GitHub Actions CI with read-only permissions; browser tests stay manual | Accepted | 2026-11-28 |
 | ADR-17 | Use the owner's ChatGPT subscription through copy/paste hand-off; no API provider | **Accepted, owner decision** | 2026-11-28 |
 | ADR-18 | Conversations expire after 30 idle days unless kept; durable records never expire automatically | **Accepted, owner decision** | 2026-11-28 |
+| ADR-19 | Local models through Ollama, private-network only; autonomy limited to screening and drafting | Accepted (adapter only) | 2026-11-28 |
 
 ## ADR-02 — Keep the Python stack (deviation from the handbook default)
 
@@ -138,12 +139,25 @@ requirements, watchlists, approved facts, research notes, purchases, inventory a
 never deleted automatically. Listing revision history keeps the existing 90-day policy, always retaining the current
 revision. Backup retention remains an open decision.
 
+## ADR-19 — Local models and autonomy boundary
+
+- **Decision.** `OllamaProvider` implements the existing provider contract against Ollama's `/api/chat` streaming API.
+  It is selected only with `ASSISTANT_PROVIDER=ollama` and an explicit `OLLAMA_MODEL`. `OLLAMA_URL` must resolve to a
+  loopback or private address; public hosts are refused at startup. No silent fallback to any other provider.
+- **Autonomy boundary.** Future automation may extract facts, run deterministic checks, draft questions and notify.
+  It may never contact sellers, offer, pay, change budgets, approve memory or record purchases (ADR-06).
+- **Status.** Tested against a simulated server only. Real-model verification and hardware benchmarks are owner steps
+  in `docs/AUTONOMY.md`. The enrichment queue is designed, not built.
+- **Alternatives.** llama.cpp server or LM Studio via an OpenAI-compatible endpoint would need a second small adapter;
+  Ollama was chosen for simple installation and model management.
+
 ## Open decisions (owner input required)
 
 | Topic | Needed for |
 |---|---|
 | Authorized marketplace access (Facebook, Kijiji, eBay) | Live sources |
 | Cloud API provider (deferred by ADR-17) | Gate B3, only if automation is wanted |
+| Local model choice and GPU (benchmark first) | Automatic screening (docs/AUTONOMY.md) |
 | Backup retention (proposed 7 daily / 4 weekly) | Operations |
 | Remote authentication method (reverse proxy vs built-in) | Gate D1 |
 | Dell OptiPlex hardware / Proxmox inspection | Gate D1 |
